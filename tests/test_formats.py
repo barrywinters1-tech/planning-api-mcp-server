@@ -298,3 +298,22 @@ def test_xer_target_version():
 def json_str(v) -> str:
     import json
     return json.dumps(v)
+
+
+def test_sequences_checklists_and_hold_points_survive_json():
+    """Sequences of works, activity checklists and hold points are app data: kept in the programme's JSON,
+    ignored by the scheduler."""
+    from planner import schedule
+    p = Project(id="SEQ", name="Sequence", start=datetime(2026, 3, 2, 8))
+    p.activities.append(Activity(id="A1", name="Drylining 1st fix", duration_hours=40, hold_point=True,
+                                 checklist=[{"text": "Drylining manual issued", "kind": "pre", "done": True},
+                                            {"text": "Head tracks", "kind": "task", "done": False}]))
+    p.activities.append(Activity(id="A2", name="M&E 1st fix", duration_hours=56))
+    p.sequences = [{"id": "Q1", "name": "Apartment fit-out", "stages": [
+        {"id": "s1", "name": "Drylining 1st fix", "phase": "White box", "days": 5, "trade": "Drylining", "hold": True, "tasks": ["Head tracks"], "pre": [], "post": []}]}]
+    back = Project.model_validate_json(p.model_dump_json())
+    assert back.sequences == p.sequences
+    assert back.activities[0].checklist == p.activities[0].checklist and back.activities[0].hold_point is True
+    assert back.activities[1].checklist is None and back.activities[1].hold_point is None
+    schedule(back)
+    assert back.activities[0].early_finish == datetime(2026, 3, 6, 16)

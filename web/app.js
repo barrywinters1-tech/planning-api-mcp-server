@@ -830,6 +830,7 @@ function chart(rs, t0, t1, W, H, bandH) {
       if (S.view.float && a.late_finish && a.total_float_hours > 0) { const fx = x(a.late_finish); if (fx > bx + bw + 1) s += `<line x1="${bx + bw}" y1="${y + mid}" x2="${fx}" y2="${y + mid}" stroke="var(--ink-3)" stroke-width="1.6" opacity=".45"/><line x1="${fx}" y1="${y + mid - 3.5}" x2="${fx}" y2="${y + mid + 3.5}" stroke="var(--ink-3)" stroke-width="1.6" opacity=".55"/>`; }
       if (S.view.float && a.total_float_hours < 0 && a.late_finish) s += `<rect x="${x(a.late_finish)}" y="${y + mid - 1.5}" width="${Math.max(0, bx + bw - x(a.late_finish))}" height="3" rx="1.5" fill="var(--crit)" opacity=".55"/>`;
       s += `<rect class="hit bar" data-id="${a.id}" x="${bx}" y="${by}" width="${bw}" height="${h}" rx="${rr}" fill="${fill}" stroke="${S.sel.has(a.id) ? 'var(--accent)' : 'none'}" stroke-width="2"/>`;
+      if (a.hold_point) s += `<path d="M${bx + Math.min(bw / 2, 9)} ${by + 1.5}l${(h - 3) / 2} ${(h - 3) / 2}-${(h - 3) / 2} ${(h - 3) / 2}-${(h - 3) / 2}-${(h - 3) / 2}z" fill="var(--surface)" stroke="var(--ink)" stroke-width="1" pointer-events="none"><title>Hold point</title></path>`;
       if (pct > 0) s += `<rect class="done" x="${bx}" y="${by}" width="${Math.max(2, bw * Math.min(100, pct) / 100)}" height="${h}" rx="${rr}" fill="var(--done-ink)" opacity=".34" pointer-events="none"/>`;
       if (a.status === 'in_progress' && a.suspend_date) {   // suspended: a dashed gap until work resumes
         const sx = x(a.suspend_date), rx = x(a.resume_date && a.resume_date > (p.data_date || p.start) ? a.resume_date : (p.data_date || p.start));
@@ -1056,6 +1057,10 @@ function renderActivityPanel() {
       ${codes}
       ${fieldDefs(S.project).length ? `<div class="insp-sec">Custom fields</div>${fieldDefs(S.project).map(d => { const v = (a.fields || {})[d.name]; return `<label>${esc(d.name)}<input data-field="${esc(d.name)}" ${d.type === 'date' ? 'type="date"' : d.type === 'number' ? 'inputmode="decimal"' : ''} value="${esc(v == null ? '' : d.type === 'date' ? String(v).slice(0, 10) : String(v))}"></label>`; }).join('')}` : ''}
       <label>Notes<textarea id="iNotes" rows="3">${esc(a.notes || '')}</textarea></label>
+      <div class="insp-sec">Checklist</div>
+      ${checklistOf(a).length ? `<div class="cl">${checklistOf(a).map((c, i) => `<label class="cl-item"><input type="checkbox" data-icl="${i}" ${c.done ? 'checked' : ''}><span>${c.kind === 'pre' ? '<b>Before:</b> ' : c.kind === 'post' ? '<b>Sign-off:</b> ' : ''}${esc(c.text)}</span><button type="button" class="icon" data-icldel="${i}" aria-label="Remove" style="margin-left:auto"><svg viewBox="0 0 20 20" class="ic"><path d="M5 5l10 10M15 5L5 15"/></svg></button></label>`).join('')}</div>` : '<p class="hint" style="font-size:12.5px">Nothing to tick off. Add what must be in place before it starts, the work itself, or the sign-off.</p>'}
+      <div class="row2"><label>Add<input id="iClText" placeholder="e.g. Permit in place"></label><label>Kind<select id="iClKind"><option value="pre">Before it starts</option><option value="task" selected>The work</option><option value="post">Sign-off</option></select></label></div>
+      <label class="sw"><span>Hold point: inspection or sign-off before the next stage</span><input type="checkbox" id="iHold" ${a.hold_point ? 'checked' : ''}><i></i></label>
     </div>`;
   const q = s => el.querySelector(s);
   wireSteppers(el);
@@ -1080,6 +1085,10 @@ function renderActivityPanel() {
   q('#iRes').onchange = e => mutate(() => setResources(a, e.target.value), `${a.id} resources updated`);
   el.querySelectorAll('[data-code]').forEach(sel => sel.onchange = () => mutate(() => { a.codes = a.codes || {}; if (sel.value) a.codes[sel.dataset.code] = sel.value; else delete a.codes[sel.dataset.code]; }, null));
   q('#iNotes').onchange = e => mutate(() => { a.notes = e.target.value; }, null);
+  el.querySelectorAll('[data-icl]').forEach(c => c.onchange = () => mutate(() => { a.checklist = checklistOf(a).map((x, i) => i === +c.dataset.icl ? Object.assign({}, x, { done: c.checked }) : x); }, null));
+  el.querySelectorAll('[data-icldel]').forEach(b => b.onclick = e => { e.preventDefault(); mutate(() => { const l = checklistOf(a).filter((x, i) => i !== +b.dataset.icldel); if (l.length) a.checklist = l; else delete a.checklist; }, null); });
+  q('#iClText').onchange = e => { const t = e.target.value.trim(); if (!t) return; mutate(() => { a.checklist = checklistOf(a).concat([{ text: t, kind: q('#iClKind').value, done: false }]); }, null); };
+  q('#iHold').onchange = e => mutate(() => { if (e.target.checked) a.hold_point = true; else delete a.hold_point; }, e.target.checked ? `${a.id} is a hold point` : `${a.id} is no longer a hold point`);
   el.querySelectorAll('[data-field]').forEach(inp => inp.onchange = () => { const d = fieldDefs(S.project).find(x => x.name === inp.dataset.field); if (!d) return; const v = parseField(d, inp.value); if (v === undefined) return toast(`${d.name} needs a ${d.type}`); mutate(() => setField(a, d.name, v), null); });
   if (focusId && q('#' + CSS.escape(focusId))) q('#' + CSS.escape(focusId)).focus({ preventScroll: true });
 }
@@ -2226,6 +2235,159 @@ function lookPicture(inner, W) {
   pictureOut({ text: cssVarsResolved(svg), w: W, h: H + 30 }, `${S.project.id}-lookahead.png`, 'copy');
 }
 
+// ---------- Sequences of works: the stages one location goes through, built once and applied to every apartment, plot or zone ----------
+// A sequence is what a site team draws on a sheet: stages in order on a day ruler, each with the work in it, what must be in place
+// before it starts and what signs it off. Applying it to a list of locations writes the programme: a summary per location, the
+// stages as linked activities, and each stage's crew flowing from one location to the next.
+const SEQ_COLOURS = ['#2f7ed8', '#2e9e5b', '#e0a800', '#d9534f', '#8e5bd0', '#17a2b8', '#e67e22', '#5c6bc0', '#7cb342', '#c2185b', '#00897b', '#6d4c41', '#3949ab', '#f4511e', '#546e7a', '#9e9d24'];
+const seqId = () => 'Q' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+function seqStage(name, days, phase, trade, o) { return Object.assign({ id: seqId(), name, days, phase, trade: trade || '', tasks: [], pre: [], post: [] }, o || {}); }
+function starterSequence() {
+  const P1 = 'Pods and positioning', P2 = 'White box', P3 = 'Fit out', P4 = 'Snag and handover'; const st = seqStage;
+  const stages = [
+    st('Pre-pod delivery works', 5, P1, 'M&E', { tasks: ['High-level services above pods', 'Party walls and shear walls where possible', 'SVP and RWP stacks', 'Slab penetration firestopping', 'High-level ductwork and connections to plenums', 'High-level LTHW, sprinkler and BCW above pods'], pre: ['Setting out to the ceiling plan and GA'] }),
+    st('Pod delivery', 1, P1, 'Pods', { tasks: ['Pod in temporary position', 'Pod test'], pre: ['Temporary location drawing issued'] }),
+    st('Post pod delivery works', 4, P1, 'Drylining', { tasks: ['Build party walls', 'Complete SVP stacks', 'Lag SVP', 'Acoustic box where required'] }),
+    st('Pod final position', 1, P1, 'Pods', { tasks: ['Check of walls by the dryliner'] }),
+    st('Pod handover', 1, P1, 'Pods', { hold: true, tasks: ['Check by engineers against the setting-out strategy'], post: ['Pod position signed off'] }),
+    st('Connecting pods', 1, P1, 'M&E', { tasks: ['Connect pods'] }),
+    st('Drylining 1st fix', 5, P2, 'Drylining', { tasks: ['Head tracks', 'Build internal walls, board both sides', 'Pattress for sockets', 'Final utility cupboard position', 'Cut out all sockets for 1st fix'], pre: ['Utility cupboard placed in the apartment', 'Drylining manual issued'] }),
+    st('M&E 1st fix', 7, P2, 'M&E', { tasks: ['HWS and BCWS', 'LTHW', 'Sprinkler pipework', 'Insulation and labelling', 'Small power and lighting', 'BMS cabling', 'Data and security', 'Test installation'], pre: ['Kitchen design issued'] }),
+    st('Firestopping', 1, P2, 'Firestopping', { tasks: ['Letter box sealing', 'Pipe and cable penetrations', 'Fire tape to joints above ceiling'] }),
+    st('Ceiling grids', 3, P2, 'Ceilings', { tasks: ['Ceiling metalwork'] }),
+    st('Void closure hold point', 2, P2, 'Inspection', { hold: true, tasks: ['Install sprinkler heads and test', 'Pre-board inspections'], pre: ['Diary invite sent to third-party inspectors'], post: ['Hold point closed'] }),
+    st('Ceiling plasterboard', 1, P2, 'Ceilings'),
+    st('Cut lights', 1, P2, 'M&E', { tasks: ['Flash test'] }),
+    st('Plastering', 2, P2, 'Plastering'),
+    st('Floor latex and mist coat', 3, P3, 'Decoration', { gap: 5, tasks: ['Floor latex', 'Mist coat', 'Finish decoration to ceilings', 'Radiator positions marked'] }),
+    st('Kitchen pre-plumbing', 1, P3, 'M&E', { tasks: ['Radiator installation'] }),
+    st('M&E 2nd fix', 2, P3, 'M&E', { tasks: ['2nd fix electrical', '2nd fix security', '2nd fix plumbing', '2nd fix AV', 'Pod finals'], pre: ['Multi-grid panel positions confirmed for the kitchen'] }),
+    st('Flooring', 1, P3, 'Flooring', { tasks: ['Lay timber or tiled flooring and protect'], pre: ['Electrical floor boxes positioned'] }),
+    st('Kitchen units 1st fix', 1, P3, 'Kitchens', { gap: 1, tasks: ['Template worktop', 'MVHR install and connect'] }),
+    st('Kitchen worktops', 2, P3, 'Kitchens', { tasks: ['Finals except appliances'] }),
+    st('Pre-commissioning phase 1', 3, P3, 'M&E', { tasks: ['Check integrity of the M&E installation', 'Stack test witnessed by building control'] }),
+    st('Making good', 2, P3, 'Drylining'),
+    st('Install appliances', 2, P3, 'Kitchens', { tasks: ['Install splashback'] }),
+    st('Carpentry', 5, P3, 'Carpentry', { tasks: ['Wardrobes', 'Doors', 'Skirting', 'Architraves', 'Secure the front door'], pre: ['Walls made good, checked square and plumb'] }),
+    st('Power on', 1, P4, 'M&E', { tasks: ['Live test'], pre: ['Apartment front door fitted', 'Power available', 'Riser doors secured'] }),
+    st('M&E commissioning', 9, P4, 'M&E', { tasks: ['Flushing', 'Commissioning and programming', 'Final install snag and labelling', 'Testing and lights on', 'MVHR commissioned', 'Fill and test'] }),
+    st('Pre-decoration snag', 5, P4, 'Snagging'),
+    st('Decoration', 5, P4, 'Decoration', { pre: ['Areas clean and hoovered'] }),
+    st('Finals', 3, P4, 'Carpentry', { tasks: ['Protection removed from kitchens', 'Doors lined and levelled', 'Sprinkler caps'] }),
+    st('Contractor snag', 5, P4, 'Snagging', { tasks: ['Items recorded and issued'] }),
+    st('De-snag', 5, P4, 'Snagging', { tasks: ['Items closed out'] }),
+    st('Lay carpet', 3, P4, 'Flooring', { tasks: ['Protect carpet'] }),
+    st('Sparkle clean', 2, P4, 'Cleaning', { tasks: ['Mastic works'], post: ['Ready for client handover'] }),
+    st('Client snag', 5, P4, 'Snagging', { hold: true, tasks: ['Items recorded and issued'] }),
+    st('Client de-snag and handover', 5, P4, 'Snagging', { hold: true, tasks: ['Items closed out', 'Remove carpet protection'], post: ['Handover accepted'] }),
+  ];
+  const trades = [...new Set(stages.map(s => s.trade))]; stages.forEach(s => { s.colour = SEQ_COLOURS[trades.indexOf(s.trade) % SEQ_COLOURS.length]; });
+  return { id: seqId(), name: 'Apartment fit-out', stages };
+}
+// Working-day window of each stage within one location: day numbers start at 1
+function seqDays(seq) { let prevS = 1, prevE = 0, total = 0; return { rows: seq.stages.map(s => { const d = Math.max(0.5, +s.days || 1), gap = Math.max(0, +s.gap || 0); const start = s.with_previous ? prevS + gap : prevE + 1 + gap; const end = start + d - 1; prevS = start; prevE = Math.max(s.with_previous ? prevE : 0, end); total = Math.max(total, end); return { s, start, end }; }), get total() { return total; } }; }
+function seqStripSvg(seq, W) {
+  const d = seqDays(seq), rows = d.rows, T = Math.max(1, d.total), X = v => 8 + (v - 1) / T * (W - 16), H = 54; let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(seq.name)}: ${T} working days">`;
+  let ph = null, px0 = 0; const phases = []; rows.forEach(r => { if (r.s.phase !== ph) { if (ph != null) phases.push([ph, px0, r.start]); ph = r.s.phase; px0 = r.start; } }); if (ph != null) phases.push([ph, px0, T + 1]);
+  phases.forEach(([name, a, b], i) => { s += `<rect x="${X(a)}" y="2" width="${Math.max(2, X(b) - X(a) - 2)}" height="14" rx="4" fill="${i % 2 ? 'var(--line)' : 'var(--line-2)'}"/><text x="${X(a) + 5}" y="12.5" font-size="10" font-weight="650" fill="var(--ink-2)">${esc((name || '').slice(0, Math.max(0, Math.floor((X(b) - X(a)) / 6))))}</text>`; });
+  rows.forEach(r => { s += `<rect x="${X(r.start)}" y="${r.s.with_previous ? 30 : 20}" width="${Math.max(2, X(r.end + 1) - X(r.start) - 1)}" height="${r.s.with_previous ? 8 : 18}" rx="3" fill="${r.s.colour || '#888'}"><title>${esc(r.s.name)}: day ${fmt1(r.start)}${r.end > r.start ? ' to ' + fmt1(r.end) : ''}</title></rect>${r.s.hold ? `<path d="M${X(r.start) + 6} 22l4 5-4 5-4-5z" fill="#fff"/>` : ''}`; });
+  for (let v = 1; v <= T; v += T > 80 ? 10 : 5) s += `<text x="${X(v)}" y="${H - 2}" font-size="9.5" fill="var(--ink-3)">${v === 1 ? 'Day 1' : v}</text>`;
+  return s + '</svg>';
+}
+// Builds the programme for a sequence on project `p` (the live project inside mutate, or a clone for the preview). Returns what it added.
+function buildSequence(p, seq, o) {
+  const cal = p.calendars[p.default_calendar_id] || { hours_per_day: 8 }, H = cal.hours_per_day || 8, crews = Math.max(1, Math.round(o.crews || 1));
+  const locs = (o.locations || []).map(l => l.split('/').map(x => x.trim()).filter(Boolean)).filter(l => l.length); if (!locs.length || !seq.stages.length) return { ids: [], leaves: [] };
+  let wn = 1; const newW = (name, parent) => { while (p.wbs.some(w => w.id === 'W' + wn)) wn++; const sib = p.wbs.filter(w => (w.parent_id || null) === (parent || null)); const w = { id: 'W' + wn, name, parent_id: parent || null, code: null, seq: Math.max(-1, ...sib.map(x => x.seq)) + 1 }; p.wbs.push(w); return w; };
+  const root = o.under && p.wbs.find(w => w.id === o.under) ? p.wbs.find(w => w.id === o.under) : newW(o.rootName || seq.name, null);
+  const path = {}; const leafFor = parts => { let parent = root, key = ''; parts.forEach(part => { key += '/' + part; if (!path[key]) path[key] = newW(part, parent.id); parent = path[key]; }); return parent; };
+  let n = Math.max(1000, ...p.activities.map(a => parseInt((a.id.match(/\d+/) || ['0'])[0]))); const have = new Set(p.activities.map(a => a.id)); const nid = () => { do { n += 10; } while (have.has('A' + n)); have.add('A' + n); return 'A' + n; };
+  p.code_types = p.code_types || {}; ['Stage', 'Location', 'Phase', 'Trade'].forEach(t => { p.code_types[t] = p.code_types[t] || {}; });
+  seq.stages.forEach(s => { p.code_types.Stage[s.name] = s.colour || '#888'; if (s.phase && !p.code_types.Phase[s.phase]) p.code_types.Phase[s.phase] = '#7a8aa6'; if (s.trade && !p.code_types.Trade[s.trade]) p.code_types.Trade[s.trade] = s.colour || hashColour(s.trade); });
+  const ids = [], leaves = [], grid = [];
+  locs.forEach((parts, j) => { const leaf = leafFor(parts), label = parts.join(' '); leaves.push(leaf.id); if (!p.code_types.Location[label]) p.code_types.Location[label] = '#7a8aa6'; const row = [];
+    seq.stages.forEach((s, i) => { const id = nid(); const codes = { Stage: s.name, Location: label }; if (s.phase) codes.Phase = s.phase; if (s.trade) codes.Trade = s.trade;
+      const cl = [].concat((s.pre || []).map(t => ({ text: t, kind: 'pre', done: false })), (s.tasks || []).map(t => ({ text: t, kind: 'task', done: false })), (s.post || []).map(t => ({ text: t, kind: 'post', done: false })));
+      const a = { id, name: s.name, wbs_id: leaf.id, calendar_id: null, type: 'task', duration_hours: Math.max(0.5, +s.days || 1) * H, constraint: 'none', constraint_date: null, status: 'not_started', actual_start: null, actual_finish: null, remaining_hours: null, percent_complete: 0, baseline_start: null, baseline_finish: null, notes: '', codes, priority: 500, level_delay_hours: 0, critical: false };
+      if (cl.length) a.checklist = cl; if (s.hold) a.hold_point = true; p.activities.push(a); ids.push(id); row.push(id);
+      if (i > 0) p.relationships.push({ predecessor_id: row[i - 1], successor_id: id, type: s.with_previous ? 'SS' : 'FS', lag_hours: Math.max(0, +s.gap || 0) * H });
+      if (j >= crews) p.relationships.push({ predecessor_id: grid[j - crews][i], successor_id: id, type: 'FS', lag_hours: 0 });   // the crew moves on from the location it has just finished
+      if (i === 0 && j < crews && o.start) { a.constraint = 'start_on_or_after'; a.constraint_date = o.start + 'T08:00:00'; }
+    }); grid.push(row); });
+  return { ids, leaves, root: root.id };
+}
+function seqLocationsFrom(m) { return m.querySelector('[name=locs]').value.split('\n').map(x => x.trim()).filter(Boolean); }
+function sequenceDialog(startId) {
+  const p = S.project; if (!p) return; if (readOnly()) return roBlocked();
+  let list = JSON.parse(JSON.stringify(p.sequences || [])); if (!list.length) list = [starterSequence()];
+  let cur = Math.max(0, list.findIndex(s => s.id === startId)), dirty = !(p.sequences || []).length, openCard = null;
+  const today = (p.data_date || p.start).slice(0, 10);
+  const phasesOf = seq => [...new Set(seq.stages.map(s => s.phase).filter(Boolean))];
+  const card = (r, i, seq) => { const s = r.s, open = openCard === s.id; return `<div class="sq-card ${s.hold ? 'hold' : ''} ${open ? 'open' : ''}" data-i="${i}" style="--c:${s.colour || '#888'}">
+      <div class="sq-day">Day ${fmt1(r.start)}${r.end > r.start ? '–' + fmt1(r.end) : ''}${s.hold ? ' · hold point' : ''}${s.with_previous ? ' · with previous' : ''}${s.gap ? ` · after ${fmt1(s.gap)}d gap` : ''}</div>
+      <input class="sq-name" data-f="name" value="${esc(s.name)}" aria-label="Stage name">
+      <div class="sq-row"><label>Days${stepper('sqd' + i, fmt1(s.days), .5, .5)}</label><label>Trade<input data-f="trade" value="${esc(s.trade || '')}" list="sqTrades" placeholder="who does it"></label></div>
+      <label class="sq-work">The work <span class="hint">one line each</span><textarea data-f="tasks" rows="${Math.min(8, Math.max(2, (s.tasks || []).length))}" placeholder="e.g. Head tracks">${esc((s.tasks || []).join('\n'))}</textarea></label>
+      ${open ? `<label>Before it starts <span class="hint">prerequisites</span><textarea data-f="pre" rows="2" placeholder="e.g. Drylining manual issued">${esc((s.pre || []).join('\n'))}</textarea></label>
+      <label>Before it is signed off<textarea data-f="post" rows="2" placeholder="e.g. Hold point closed">${esc((s.post || []).join('\n'))}</textarea></label>
+      <div class="sq-row"><label>Phase<input data-f="phase" value="${esc(s.phase || '')}" list="sqPhases"></label><label>Gap before, days<input data-f="gap" type="number" min="0" step=".5" value="${s.gap || 0}"></label></div>
+      <div class="sq-row"><label>Colour<input data-f="colour" type="color" value="${esc(s.colour || '#888888')}"></label><span></span></div>
+      <label class="sw"><span>Hold point: inspection or sign-off</span><input type="checkbox" data-f="hold" ${s.hold ? 'checked' : ''}><i></i></label>
+      <label class="sw"><span>Starts with the previous stage</span><input type="checkbox" data-f="with_previous" ${s.with_previous ? 'checked' : ''} ${i ? '' : 'disabled'}><i></i></label>` : `<div class="sq-meta">${(s.pre || []).length ? `<span title="${esc((s.pre || []).join('\n'))}">${s.pre.length} before</span>` : ''}${(s.post || []).length ? `<span title="${esc((s.post || []).join('\n'))}">${s.post.length} sign-off</span>` : ''}</div>`}
+      <div class="sq-acts"><button type="button" class="icon" data-a="left" aria-label="Move earlier" ${i ? '' : 'disabled'}><svg viewBox="0 0 20 20" class="ic"><path d="M12 5l-5 5 5 5"/></svg></button><button type="button" class="icon" data-a="right" aria-label="Move later" ${i < seq.stages.length - 1 ? '' : 'disabled'}><svg viewBox="0 0 20 20" class="ic"><path d="M8 5l5 5-5 5"/></svg></button><button type="button" class="chipbtn" data-a="more">${open ? 'Less' : 'More'}</button><span class="spacer"></span><button type="button" class="icon" data-a="add" aria-label="Add a stage after" title="Add a stage after"><svg viewBox="0 0 20 20" class="ic"><path d="M10 4v12M4 10h12"/></svg></button><button type="button" class="icon" data-a="del" aria-label="Delete stage" title="Delete stage"><svg viewBox="0 0 20 20" class="ic"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/></svg></button></div></div>`; };
+  const draw = () => { const seq = list[cur], d = seqDays(seq); let lastPhase = null;
+    const cards = d.rows.map((r, i) => { const head = r.s.phase !== lastPhase ? `<div class="sq-phase"><b>${esc(r.s.phase || 'No phase')}</b></div>` : ''; lastPhase = r.s.phase; return `<div class="sq-col">${head || '<div class="sq-phase cont"></div>'}${card(r, i, seq)}</div>`; }).join('');
+    const tops = p.wbs.filter(w => !w.parent_id);
+    return `<div class="sq-top"><label>Sequence<select name="which">${list.map((s, i) => `<option value="${i}" ${i === cur ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label><label>Name<input name="sname" value="${esc(seq.name)}"></label>
+        <div class="bar-row"><button type="button" class="btn" id="sqNew">New, blank</button><button type="button" class="btn" id="sqStarter">Add the apartment starter</button><button type="button" class="btn" id="sqDup">Duplicate</button><button type="button" class="chipbtn" id="sqDel" ${list.length > 1 ? '' : 'disabled'}>Delete</button></div></div>
+      <p class="hint" id="sqSum">${seq.stages.length} stages · <b>${fmt1(d.total)} working days</b> for one location · ${phasesOf(seq).length} phases · ${seq.stages.filter(s => s.hold).length} hold points</p>
+      <div class="sq-strip">${seqStripSvg(seq, 1100)}</div>
+      <datalist id="sqTrades">${[...new Set(seq.stages.map(s => s.trade).filter(Boolean))].map(t => `<option value="${esc(t)}">`).join('')}</datalist><datalist id="sqPhases">${phasesOf(seq).map(t => `<option value="${esc(t)}">`).join('')}</datalist>
+      <div class="sq-board" id="sqBoard">${cards || '<div class="empty" style="margin:16px"><b>No stages yet</b>Add the first stage, or paste a list from Excel below.</div>'}<div class="sq-col"><div class="sq-phase cont"></div><button type="button" class="sq-add" id="sqAddEnd"><svg viewBox="0 0 20 20" class="ic"><path d="M10 4v12M4 10h12"/></svg>Add a stage</button></div></div>
+      <details class="sq-paste"><summary>Paste stages from Excel</summary><p class="hint">One stage a row: name, days, phase, trade. Copy the cells and paste here.</p><textarea name="paste" rows="4" placeholder="Drylining 1st fix&#9;5&#9;White box&#9;Drylining"></textarea><div class="bar-row"><button type="button" class="btn" id="sqPasteAdd">Add these stages</button></div></details>
+      <div class="insp-sec">Apply to locations</div>
+      <div class="sq-apply"><div><label>Locations, one a line <span class="hint">use / for levels: Level 3 / Apt 2</span><textarea name="locs" rows="7" placeholder="Level 1 / Apt 1&#10;Level 1 / Apt 2">${esc(S.seqLocs || '')}</textarea></label>
+          <div class="sq-gen"><span class="hint">or make a list:</span><input name="gA" value="Level" aria-label="Group word" style="width:74px"><input name="gFrom" type="number" value="1" aria-label="From" style="width:58px"><span>to</span><input name="gTo" type="number" value="3" aria-label="To" style="width:58px"><span>each with</span><input name="gN" type="number" value="4" min="1" aria-label="How many in each" style="width:58px"><input name="gB" value="Apt" aria-label="Unit word" style="width:66px"><button type="button" class="btn" id="sqGen">Fill</button></div></div>
+        <div><div class="row2"><label>First location starts<input type="date" name="start" value="${esc(S.seqStart || today)}"></label><label>Crews for each stage<input type="number" name="crews" min="1" max="20" value="${S.seqCrews || 1}"></label></div>
+          <label>Put it under<select name="under"><option value="">A new summary named after the sequence</option>${tops.map(w => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>
+          <p class="hint" style="font-size:12px">Each stage's crew moves to the next location when it finishes the one before. With 2 crews, two locations run at once.</p>
+          <p class="sq-prev" id="sqPrev"></p></div></div>`; };
+  const { m } = modal('Sequence of works', `<div id="sqBody"></div>`, mm => { store(); const locs = seqLocationsFrom(mm); if (!locs.length) { if (dirty) saveSeq(); return; } apply(mm, locs); }, 'Save', { wide: true });
+  m.classList.add('sq-sheet');
+  const body = m.querySelector('#sqBody'), okBtn = m.querySelector('#mOk');
+  const store = () => { const seq = list[cur]; const nm = body.querySelector('[name=sname]'); if (nm && nm.value.trim() && nm.value.trim() !== seq.name) { seq.name = nm.value.trim(); dirty = true; } const lo = body.querySelector('[name=locs]'); if (lo) { S.seqLocs = lo.value; S.seqStart = body.querySelector('[name=start]').value; S.seqCrews = +body.querySelector('[name=crews]').value || 1; } };
+  const saveSeq = () => { mutate(pr => { pr.sequences = JSON.parse(JSON.stringify(list)); }, `Sequence "${list[cur].name}" saved`); };
+  const preview = () => { const seq = list[cur], locs = seqLocationsFrom(body), el = body.querySelector('#sqPrev'); okBtn.textContent = locs.length ? 'Add to the programme' : 'Save sequence'; if (!locs.length) { el.textContent = 'Add locations to see when the last one finishes.'; return; }
+    const n = locs.length * seq.stages.length; if (n > 4000) { el.innerHTML = `<span class="crit">${n} activities is more than this page can hold comfortably. Apply the sequence to a block or a level at a time.</span>`; return; }
+    try { const c = cloneProject(); const r = buildSequence(c, seq, { locations: locs, crews: +body.querySelector('[name=crews]').value || 1, start: body.querySelector('[name=start]').value, under: body.querySelector('[name=under]').value }); const E = ENGINE(); if (E) { E.schedule(c); const mine = c.activities.filter(a => r.ids.includes(a.id)); const first = mine.filter(a => a.wbs_id === r.leaves[0]).map(a => a.early_finish).sort().slice(-1)[0], last = mine.map(a => a.early_finish).sort().slice(-1)[0];
+        el.innerHTML = `<b>${locs.length} locations × ${seq.stages.length} stages = ${n} activities.</b> First location finishes <b>${fmtD(first)}</b>, the last <b>${fmtD(last)}</b>.${c.must_finish_by && last > c.must_finish_by ? ` <span class="crit">That is past the ${fmtD(c.must_finish_by)} deadline: add crews or shorten stages.</span>` : ''}`; } else el.textContent = `${n} activities.`; } catch (e) { el.textContent = 'Could not preview: ' + (e.message || e); } };
+  const redraw = keep => { const sl = body.querySelector('#sqBoard') ? body.querySelector('#sqBoard').scrollLeft : 0; body.innerHTML = draw(); wire(); if (keep !== false) body.querySelector('#sqBoard').scrollLeft = sl; preview(); };
+  const lines = v => v.split('\n').map(x => x.trim()).filter(Boolean);
+  function apply(mm, locs) { const seq = list[cur], o = { locations: locs, crews: +mm.querySelector('[name=crews]').value || 1, start: mm.querySelector('[name=start]').value, under: mm.querySelector('[name=under]').value }; let res = null;
+    mutate(pr => { pr.sequences = JSON.parse(JSON.stringify(list)); res = buildSequence(pr, seq, o); res.leaves.forEach(id => S.collapsed.add(id)); S.view.colour = 'code:Stage'; S.view.rollup = true; S.sel = new Set(); S.active = res.root; }, `${seq.name} applied to ${locs.length} location${locs.length === 1 ? '' : 's'}: ${locs.length * seq.stages.length} activities added`);
+    S.seqLocs = ''; setTimeout(() => { go('plan'); const i = S.rowsCache.findIndex(r => r.wbs && r.wbs.id === res.root); if (i >= 0) $('#sheet').scrollTop = i * RH; const a = res.ids[0] && byId(res.ids[0]); if (a && a.early_start) $('#sheet').scrollLeft = Math.max(0, S.x(a.early_start) - 60); }, 250); }
+  function wire() { const seq = list[cur], q = s => body.querySelector(s);
+    wireSteppers(body);
+    q('[name=which]').onchange = e => { store(); cur = +e.target.value; openCard = null; redraw(false); };
+    q('[name=sname]').onchange = () => { store(); redraw(); };
+    q('#sqNew').onclick = () => { store(); list.push({ id: seqId(), name: 'New sequence', stages: [] }); cur = list.length - 1; dirty = true; redraw(false); };
+    q('#sqStarter').onclick = () => { store(); const s = starterSequence(); let n = 2, nm = s.name; while (list.some(x => x.name === nm)) nm = `${s.name} ${n++}`; s.name = nm; list.push(s); cur = list.length - 1; dirty = true; redraw(false); };
+    q('#sqDup').onclick = () => { store(); const c = JSON.parse(JSON.stringify(seq)); c.id = seqId(); c.name = seq.name + ' copy'; c.stages.forEach(s => { s.id = seqId(); }); list.push(c); cur = list.length - 1; dirty = true; redraw(false); };
+    q('#sqDel').onclick = () => { list.splice(cur, 1); cur = Math.max(0, cur - 1); dirty = true; redraw(false); };
+    const addStage = at => { const prev = seq.stages[at - 1]; seq.stages.splice(at, 0, seqStage('New stage', 1, prev ? prev.phase : 'Phase 1', '', { colour: SEQ_COLOURS[seq.stages.length % SEQ_COLOURS.length] })); openCard = seq.stages[at].id; dirty = true; redraw(); const inp = body.querySelector(`.sq-card[data-i="${at}"] .sq-name`); if (inp) { inp.focus(); inp.select(); inp.scrollIntoView({ block: 'nearest', inline: 'center' }); } };
+    q('#sqAddEnd').onclick = () => addStage(seq.stages.length);
+    body.querySelectorAll('.sq-card').forEach(c => { const i = +c.dataset.i, s = seq.stages[i];
+      c.querySelectorAll('[data-f]').forEach(inp => { inp.onchange = () => { const f = inp.dataset.f; if (f === 'tasks' || f === 'pre' || f === 'post') s[f] = lines(inp.value); else if (f === 'hold' || f === 'with_previous') { if (inp.checked) s[f] = true; else delete s[f]; } else if (f === 'gap') { const v = Math.max(0, +inp.value || 0); if (v) s.gap = v; else delete s.gap; } else if (f === 'name') { if (inp.value.trim()) s.name = inp.value.trim(); } else s[f] = inp.value.trim(); dirty = true; if (f === 'tasks' || f === 'pre' || f === 'post') { preview(); return; } redraw(); }; });
+      const dInp = c.querySelector('#sqd' + i); if (dInp) dInp.onchange = () => { s.days = Math.max(0.5, +dInp.value || 1); dirty = true; redraw(); };
+      c.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { const a = b.dataset.a; if (a === 'more') { openCard = openCard === s.id ? null : s.id; return redraw(); } if (a === 'add') return addStage(i + 1); if (a === 'del') seq.stages.splice(i, 1); else { const j = a === 'left' ? i - 1 : i + 1; [seq.stages[i], seq.stages[j]] = [seq.stages[j], seq.stages[i]]; if (seq.stages[0].with_previous) delete seq.stages[0].with_previous; } dirty = true; redraw(); }); });
+    q('#sqPasteAdd').onclick = () => { const rows = q('[name=paste]').value.split('\n').map(l => l.split('\t').map(x => x.trim())).filter(r => r[0]); if (!rows.length) return toast('Paste some rows first'); const hdr = /^(stage|name|activity)$/i.test(rows[0][0]) ? 1 : 0; const trades = [...new Set(seq.stages.map(s => s.trade))];
+      rows.slice(hdr).forEach(r => { const tr = r[3] || ''; if (tr && !trades.includes(tr)) trades.push(tr); const same = seq.stages.find(s => s.trade && s.trade === tr); seq.stages.push(seqStage(r[0], Math.max(0.5, parseFloat(r[1]) || 1), r[2] || (seq.stages.length ? seq.stages[seq.stages.length - 1].phase : 'Phase 1'), tr, { colour: same ? same.colour : SEQ_COLOURS[(tr ? trades.indexOf(tr) : seq.stages.length) % SEQ_COLOURS.length] })); }); dirty = true; redraw(); toast(`${rows.length - hdr} stages added`); };
+    q('#sqGen').onclick = () => { const A = q('[name=gA]').value.trim() || 'Level', B = q('[name=gB]').value.trim() || 'Apt', f = Math.round(+q('[name=gFrom]').value || 1), t = Math.round(+q('[name=gTo]').value || f), n = Math.max(1, Math.round(+q('[name=gN]').value || 1)), out = []; const step = t >= f ? 1 : -1; for (let l = f; step > 0 ? l <= t : l >= t; l += step) for (let u = 1; u <= n; u++) out.push(`${A} ${l} / ${B} ${u}`); q('[name=locs]').value = out.join('\n'); store(); preview(); };
+    ['[name=locs]', '[name=start]', '[name=crews]', '[name=under]'].forEach(sel => { q(sel).oninput = () => { store(); clearTimeout(wire.t); wire.t = setTimeout(preview, 250); }; });
+  }
+  redraw(false);
+}
+
 // ---------- structural edits ----------
 function selectedActs() { return [...S.sel].map(byId).filter(Boolean); }
 function selectedRowsInOrder() { return S.rowsCache.filter(r => S.sel.has(rowKey(r))); }
@@ -3330,6 +3492,7 @@ function palActions() {
   return [
     ['New programme', 'Start', () => startFlow()],
     ['New from template', 'Start', newFromTemplateDialog],
+    S.project && ['Sequence of works: build the stages once, apply to every apartment or zone', 'Plan', () => sequenceDialog()],
     S.project && ['Save this programme as a template', 'Set-up', saveTemplateDialog],
     S.project && ['Fragnets: save a block, insert it per plot or floor', 'Plan', fragnetDialog],
     S.project && ['Copy picture of the chart (PNG)', 'File', pictureDialog],
@@ -3947,7 +4110,7 @@ function wireToolbar() {
   $('#btnSite').onclick = () => siteUpdateSheet(); $('#btnPeriod').onclick = closePeriodDialog; $('#btnAsBuilt').onclick = exportAsBuilt;
   $('#btnLevel').onclick = levelDialog; $('#btnUnlevel').onclick = () => act('/unlevel');
   $('#btnSchedOpts').onclick = schedOptionsDialog; $('#btnCalendars').onclick = calendarsDialog; $('#btnResources').onclick = resourcesDialog; $('#btnCodes').onclick = codesDialog;
-  $('#btnFields').onclick = fieldsDialog; $('#btnLibrary').onclick = libraryDialog; $('#btnRenumber').onclick = renumberDialog; $('#btnTemplate').onclick = saveTemplateDialog; $('#btnFragnets').onclick = fragnetDialog;
+  $('#btnFields').onclick = fieldsDialog; $('#btnLibrary').onclick = libraryDialog; $('#btnRenumber').onclick = renumberDialog; $('#btnTemplate').onclick = saveTemplateDialog; $('#btnSequence').onclick = () => sequenceDialog(); $('#btnFragnets').onclick = fragnetDialog;
   $$('[data-panel]').forEach(b => b.onclick = () => setPanel(b.dataset.panel));
   $('#btnRepair').onclick = () => act('/repair');
   $('#btnInspector').onclick = () => toggleInspector();
