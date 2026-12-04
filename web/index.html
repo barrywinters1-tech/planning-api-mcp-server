@@ -22,6 +22,7 @@
       <span class="seg-thumb" id="segThumb"></span>
       <button role="tab" id="tabOverview" data-screen="overview">Overview</button>
       <button role="tab" id="tabPlan" data-screen="plan">Plan</button>
+      <button role="tab" id="tabLook" data-screen="look">Lookahead</button>
       <button role="tab" id="tabMonitor" data-screen="monitor">Progress</button>
     </nav>
     <div class="tb-right">
@@ -94,6 +95,7 @@
     </section>
 
     <!-- Monitor: forecast, health, look-ahead, progress -->
+    <section class="screen" id="scrLook" aria-label="Lookahead" hidden></section>
     <section class="screen" id="scrMonitor" aria-label="Monitor" hidden></section>
   </main>
 </div>
@@ -142,6 +144,7 @@
   <label class="sw"><span>Constraint flags</span><input type="checkbox" id="vFlags" checked><i></i></label>
   <label class="sw"><span>Chart notes</span><input type="checkbox" id="vNotes" checked><i></i></label>
   <label class="sw"><span>Grid lines</span><input type="checkbox" id="vGrid" checked><i></i></label>
+  <label class="sw"><span>Collapsed summaries show their tasks on one line</span><input type="checkbox" id="vRollup" checked><i></i></label>
   <label class="fld"><span>Snap drags to</span><select id="vSnap"><option value="day">Days</option><option value="week">Weeks (Monday to Monday)</option></select></label>
   <label class="fld"><span>Bar text</span><select id="vBarText"><option value="name">Name</option><option value="id">ID and name</option><option value="dates">Dates</option><option value="float">Duration and float</option><option value="res">Resources</option><option value="none">None</option></select></label>
   <label class="fld"><span>Text position</span><select id="vBarPos"><option value="right">Right of bar</option><option value="on">On the bar</option><option value="left">Left of bar</option></select></label>

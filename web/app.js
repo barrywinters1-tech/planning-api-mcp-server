@@ -156,6 +156,7 @@ function show(v) {
   S.sel = new Set([...S.sel].filter(id => byId(id) || wbsById(id)));
   paintChrome();
   if (S.screen === 'plan') { render(); if (S.panel === 'histogram' || S.panel === 'cost') refreshPanel(); }
+  else if (S.screen === 'look') renderLookahead();
   else if (S.screen === 'monitor') renderMonitor();
   else if (S.screen === 'overview') renderOverview();
   if (S.inspector) renderInspector();
@@ -207,12 +208,13 @@ async function act(path, body, method = 'POST') {
 function go(screen) {
   if (screen !== 'projects' && !S.project) screen = 'projects';
   const prev = S.screen; S.screen = screen;
-  $('#scrProjects').hidden = screen !== 'projects'; $('#scrOverview').hidden = screen !== 'overview'; $('#scrPlan').hidden = screen !== 'plan'; $('#scrMonitor').hidden = screen !== 'monitor';
+  $('#scrProjects').hidden = screen !== 'projects'; $('#scrOverview').hidden = screen !== 'overview'; $('#scrPlan').hidden = screen !== 'plan'; $('#scrMonitor').hidden = screen !== 'monitor'; $('#scrLook').hidden = screen !== 'look';
   closePops();
   paintChrome();
-  const el = { projects: $('#scrProjects'), overview: $('#scrOverview'), plan: $('#scrPlan'), monitor: $('#scrMonitor') }[screen];
+  const el = { projects: $('#scrProjects'), overview: $('#scrOverview'), plan: $('#scrPlan'), monitor: $('#scrMonitor'), look: $('#scrLook') }[screen];
   if (screen === 'projects') { renderProjects(); loadList(); }
   else if (screen === 'overview') renderOverview();
+  else if (screen === 'look') renderLookahead();
   else if (screen === 'plan') { render(); requestAnimationFrame(() => placeSplitbar()); if (S.panel === 'histogram' || S.panel === 'cost') refreshPanel(); $('#sheet').focus({ preventScroll: true }); }
   else renderMonitor();
   // moving between the two project views slides in the direction of the tab; everything else cross-fades
@@ -394,14 +396,14 @@ function rows() {
     const span = acts => ({ start: acts.map(a => a.actual_start || a.early_start).filter(Boolean).sort()[0], finish: acts.map(a => a.actual_finish || a.early_finish).filter(Boolean).sort().slice(-1)[0] });
     sortKeys(Object.keys(groups), g, gorder).forEach(k => {
       const acts = groups[k];
-      out.push(Object.assign({ group: k, key: 'G:' + k, depth: 0, colour: ((p.code_types[g] || {})[k]) }, span(acts)));
-      if (S.collapsed.has('G:' + k)) return;
+      const gr = Object.assign({ group: k, key: 'G:' + k, depth: 0, colour: ((p.code_types[g] || {})[k]) }, span(acts)); out.push(gr);
+      if (S.collapsed.has('G:' + k)) { gr.roll = acts; return; }
       if (!bucket2) { order(acts).forEach(a => out.push({ act: a, depth: 1 })); return; }
       const sub = {}, sorder = {}; acts.forEach(a => { const [k2, o2] = bucket2(a); (sub[k2] = sub[k2] || []).push(a); if (o2 != null) sorder[k2] = o2; });
       sortKeys(Object.keys(sub), g2, sorder).forEach(k2 => {   // second level: a sub-group row per value, its own collapse state
         const key = 'G:' + k + '/' + k2;
-        out.push(Object.assign({ group: k2, key, depth: 1, colour: ((p.code_types[g2] || {})[k2]) }, span(sub[k2])));
-        if (!S.collapsed.has(key)) order(sub[k2]).forEach(a => out.push({ act: a, depth: 2 }));
+        const sr = Object.assign({ group: k2, key, depth: 1, colour: ((p.code_types[g2] || {})[k2]) }, span(sub[k2])); out.push(sr);
+        if (!S.collapsed.has(key)) order(sub[k2]).forEach(a => out.push({ act: a, depth: 2 })); else sr.roll = sub[k2];
       });
     });
     return out;
@@ -416,7 +418,7 @@ function rows() {
       const s = acts.map(a => a.actual_start || a.early_start).filter(Boolean).sort()[0];
       const fi = acts.map(a => a.actual_finish || a.early_finish).filter(Boolean).sort().slice(-1)[0];
       out.push({ wbs: w, depth, start: s, finish: fi, n: acts.length, crit: acts.some(a => a.critical), pct: acts.length ? acts.reduce((t, a) => t + a.duration_hours * (a.status === 'complete' ? 100 : a.percent_complete), 0) / Math.max(1, acts.reduce((t, a) => t + a.duration_hours, 0)) : 0 });
-      if (S.collapsed.has(w.id) || (S.view.level && depth + 1 >= S.view.level)) return;
+      if (S.collapsed.has(w.id) || (S.view.level && depth + 1 >= S.view.level)) { out[out.length - 1].roll = acts; return; }
       order((byW[w.id] || []).filter(pass)).forEach(a => out.push({ act: a, depth: depth + 1 }));
       walk(w.id, depth + 1);
     });
@@ -487,7 +489,7 @@ function syncViewControls() {
   const vb = $('#vBarText'); if (vb) { const base = ['name', 'id', 'dates', 'float', 'res', 'none']; const cols = Object.keys(ALL_COLS).filter(k => !['name', 'res', 'preds', 'succs'].includes(k)); vb.innerHTML = `<option value="name">Name</option><option value="id">ID and name</option><option value="dates">Dates</option><option value="float">Duration and float</option><option value="res">Resources</option><option value="none">None</option><optgroup label="Any column">${cols.map(k => `<option value="col:${esc(k)}">${esc(ALL_COLS[k].t)}</option>`).join('')}</optgroup>`; vb.value = S.view.barText || 'name'; if (vb.value !== (S.view.barText || 'name')) vb.value = 'name'; }
   const vbp = $('#vBarPos'); if (vbp) vbp.value = S.view.barTextPos || 'right';
   const vlm = $('#vLinkMode'); if (vlm) vlm.value = S.view.linkMode || (S.view.links ? 'all' : 'none');
-  ['flags', 'notes', 'grid'].forEach(k => { const el = $('#v' + k[0].toUpperCase() + k.slice(1)); if (el) el.checked = S.view[k] !== false; });
+  ['flags', 'notes', 'grid', 'rollup'].forEach(k => { const el = $('#v' + k[0].toUpperCase() + k.slice(1)); if (el) el.checked = S.view[k] !== false; });
   const vp = $('#vPeriods'); if (vp) vp.value = S.view.periods || 'none';
   const vsn = $('#vSnap'); if (vsn) vsn.value = S.view.snap || 'day';
   $('#vSort').value = S.view.sort; if (document.activeElement !== $('#vFilter')) $('#vFilter').value = S.view.filter;
@@ -798,6 +800,12 @@ function chart(rs, t0, t1, W, H, bandH) {
   rs.forEach((r, i) => {
     const y = i * RH;
     if (r.wbs || r.group) {
+      if (r.roll && r.roll.length && S.view.rollup !== false) {   // collapsed: its tasks on one bar line, as Asta draws a rolled-up summary
+        r.roll.forEach(a => { const st = a.actual_start || a.early_start, fi = a.actual_finish || a.early_finish; if (!st || !fi) return; const fill = colourOf(a) || (S.view.colour === 'critical' && a.critical ? 'var(--crit)' : 'var(--bar)'); const bx = x(st), done = a.status === 'complete';
+          if (a.type !== 'task') { s += `<path class="hit rollbar" data-roll="${esc(a.id)}" d="M${bx} ${y + 8}l6 7-6 7-6-7z" fill="${a.critical ? 'var(--crit)' : 'var(--ms)'}"><title>${esc(a.name)} · ${esc(fmtD(st))}</title></path>`; return; }
+          const bw = Math.max(2, x(fi) - bx); s += `<rect class="hit rollbar" data-roll="${esc(a.id)}" x="${bx}" y="${y + 7}" width="${bw}" height="16" rx="3" fill="${fill}" ${done ? 'opacity=".45"' : ''} stroke="var(--surface)" stroke-width="1"><title>${esc(a.name)} · ${esc(fmtD(st))} to ${esc(fmtD(fi))}${done ? ' · complete' : a.status === 'in_progress' ? ' · ' + Math.round(a.percent_complete || 0) + '%' : ''}</title></rect>${a.hold_point ? `<path d="M${bx + bw / 2} ${y + 9}l5 6-5 6-5-6z" fill="var(--surface)" stroke="var(--ink)" stroke-width="1" pointer-events="none"/>` : ''}`; });
+        return;
+      }
       if (r.start && r.finish) {
         const bx = x(r.start), bw = Math.max(2, x(r.finish) - bx), col = r.colour || (r.crit ? 'var(--crit)' : 'var(--summary)');
         s += bw > 22 ? `<path d="M${bx},${y + 10} h${bw} v7 l-5,5 l-5,-5 h${-(bw - 20)} l-5,5 l-5,-5 z" fill="${col}" opacity=".88"/>` : `<rect x="${bx}" y="${y + 10}" width="${bw}" height="7" rx="2" fill="${col}"/>`;
@@ -1132,15 +1140,15 @@ function pdfDoc(o) {
     range: { t0: o.t0 || iso(S.t0), t1: o.t1 || iso(S.t1) },
     cover: o.cover ? coverFor(o) : null,
     shading: (p.shading || []).map(b => ({ from: b.from, to: b.to, label: b.label, colour: b.colour })),
-    reports: o.pack && o.pack.length ? reportPack(o.pack).reports : [],
-    charts: o.pack && o.pack.length ? reportPack(o.pack).charts : [],
+    reports: o.pack && o.pack.length ? reportPack(o.pack, o.look).reports : [],
+    charts: o.pack && o.pack.length ? reportPack(o.pack, o.look).charts : [],
     period_lines: o.periods ? periodsShown(p).map(pp => ({ label: pp.name, date: pp.data_date, points: rs.map((r, i) => { if (!r.act) return null; const v = pp.acts[r.act.id]; if (!v) return null; const [st, fi, pc, k] = v; const xd = k === 'c' ? pp.data_date : k === 'p' ? iso(new Date(+new Date(st) + (new Date(fi) - new Date(st)) * pc / 100)) : (st < pp.data_date ? st : pp.data_date); return { row: i, x_date: xd }; }).filter(Boolean) })) : [],
     options: { reports_only: !!o.reportsOnly, legend_items: o.colourBy ? legendItems() : [], fit_to_pages_tall: o.tall || null, page_break_before_groups: !!o.breaks, selected_only: !!o.selectedOnly, show_links: S.view.links && (S.view.linkMode || 'all') !== 'none', show_float: S.view.float, show_baseline: S.view.baseline, show_progress_line: S.view.progress, legend: true, rows_per_page: o.rows || null, fit_to_pages_wide: o.wide || 1, colour: o.colour },
   };
 }
 // Report pack: tabular pages and vector charts bundled with the Gantt, chosen in the print sheet (backlog #3, #38, #49).
 const PACK_KINDS = [['levelling', 'Levelling report: what was delayed and what it waited for'], ['milestones', 'Milestones: target, forecast, variance'], ['lookahead', 'Three-week lookahead'], ['critical', 'Critical path list'], ['variance', 'Variance against the baseline'], ['scurve', 'S-curve (early, late, baseline, actual)'], ['histogram', 'Resource histogram'], ['cost', 'Cost and earned value curve']];
-function reportPack(kinds) {
+function reportPack(kinds, look) {
   const p = S.project, E = ENGINE(), reports = [], charts = [];
   const cal = p.calendars[p.default_calendar_id] || { working_days: [0, 1, 2, 3, 4], exceptions: {} };
   const D10 = v => v ? fmtD(v) : '';
@@ -1154,8 +1162,8 @@ function reportPack(kinds) {
       notes: 'Variance is forecast against the baseline date (or the deadline for the last milestone), in working days; negative is early.' });
   }
   if (kinds.includes('lookahead')) {
-    const acts = lookAhead(p, 60);
-    reports.push({ kind: 'lookahead', title: 'Three-week lookahead', subtitle: `From ${fmtD(p.data_date || p.start)}`, columns: [{ key: 'id', label: 'ID', width: 22 }, { key: 'name', label: 'Activity' }, { key: 'start', label: 'Start', width: 24 }, { key: 'finish', label: 'Finish', width: 24 }, { key: 'dur', label: 'Days', width: 14, align: 'right', num: true }, { key: 'pct', label: '%', width: 12, align: 'right', num: true }, { key: 'res', label: 'Resources', width: 40 }, { key: 'tf', label: 'Float', width: 16, align: 'right', num: true }],
+    const acts = look ? lookActs(p, look).sort((a, b) => (a.actual_start || a.early_start).localeCompare(b.actual_start || b.early_start)) : lookAhead(p, 60);
+    reports.push({ kind: 'lookahead', title: look ? `${look.weeks}-week lookahead` : 'Three-week lookahead', subtitle: look ? `${fmtD(look.start)} to ${fmtD(new Date(+look.end - DAY))} · data date ${fmtD(p.data_date || p.start)}` : `From ${fmtD(p.data_date || p.start)}`, columns: [{ key: 'id', label: 'ID', width: 22 }, { key: 'name', label: 'Activity' }, { key: 'start', label: 'Start', width: 24 }, { key: 'finish', label: 'Finish', width: 24 }, { key: 'dur', label: 'Days', width: 14, align: 'right', num: true }, { key: 'pct', label: '%', width: 12, align: 'right', num: true }, { key: 'res', label: 'Resources', width: 40 }, { key: 'tf', label: 'Float', width: 16, align: 'right', num: true }],
       rows: acts.map(a => ({ id: a.id, name: a.name, start: D10(a.actual_start || a.early_start), finish: D10(a.actual_finish || a.early_finish), dur: fmt1(daysOf(a, a.duration_hours)), pct: a.status === 'complete' ? 100 : Math.round(a.percent_complete || 0), res: ALL_COLS.res.get(a), tf: a.total_float_hours == null ? '' : fmt1(daysOf(a, a.total_float_hours)), _colour: a.critical ? '#c0392b' : a.status === 'in_progress' ? '#d4a017' : null })) });
   }
   if (kinds.includes('critical')) {
@@ -1607,6 +1615,7 @@ function scrollToRow(i) { const sheet = $('#sheet'); const y = HDR + i * RH; if 
 function wireChart() {
   const svg = $('svg.chart'); if (!svg) return;
   svg.querySelectorAll('.rowbg').forEach(r => { r.onpointerdown = e => { if (e.button !== 0) return; const key = r.dataset.key; if (e.pointerType !== 'mouse' || readOnly() || e.shiftKey || e.ctrlKey || e.metaKey) { if (key !== '__new') selectRow(key, e); return; } startDraw(e, key, r); }; r.oncontextmenu = e => { e.preventDefault(); if (r.dataset.key === '__new') return; if (!S.sel.has(r.dataset.key)) selectRow(r.dataset.key, e); const pt = svgPoint(svg, e); S.ctxAt = { date: iso(new Date(+S.t0 + (pt.x - GX) / S.view.pxDay * DAY)), key: r.dataset.key }; contextMenu(e.clientX, e.clientY); S.ctxAt = null; }; });
+  svg.querySelectorAll('.rollbar[data-roll]').forEach(n => { n.style.cursor = 'pointer'; n.onmousedown = e => e.stopPropagation(); n.onclick = e => { e.stopPropagation(); goToActivity(n.dataset.roll); }; });
   svg.querySelectorAll('.shade[data-shade]').forEach(n => { n.ondblclick = e => { e.stopPropagation(); const b = (S.project.shading || []).find(x => x.id === n.dataset.shade); if (b) shadeDialog(b); }; });
   svg.querySelectorAll('.note[data-note]').forEach(n => { n.onmousedown = e => e.stopPropagation(); n.onclick = e => { e.stopPropagation(); const a = (S.project.annotations || []).find(x => x.id === n.dataset.note); if (a) noteDialog(a); }; });
   svg.querySelectorAll('.bar[data-id]').forEach(b => {
@@ -1889,7 +1898,7 @@ function pasteTable(text) {
 }
 // ---------- lookahead sheet: a CSV the site fills in and sends back ----------
 const LA_HEAD = ['ID', 'Activity', 'Planned start', 'Planned finish', 'Duration (days)', 'Status', '% complete', 'Actual start', 'Actual finish', 'Days left', 'Comment'];
-function lookaheadActs(p) { const shown = S.view.show === 'lookahead' ? S.rowsCache.filter(r => r.act).map(r => r.act) : []; return shown.length ? shown : siteList(p); }
+function lookaheadActs(p) { if (S.screen === 'look') return lookActs(p, lookWindow(p)).filter(a => a.status !== 'complete'); const shown = S.view.show === 'lookahead' ? S.rowsCache.filter(r => r.act).map(r => r.act) : []; return shown.length ? shown : siteList(p); }
 async function exportLookaheadCsv() {
   const p = S.project; if (!p) return; const acts = lookaheadActs(p);
   const q = v => { v = v == null ? '' : String(v); return /^[=+\-@]/.test(v) || /[",\n\r]/.test(v) ? '"' + (/^[=+\-@]/.test(v) ? "'" : '') + v.replace(/"/g, '""') + '"' : v; };
@@ -2100,6 +2109,121 @@ function fragnetDialog() {
     q('#frOut').onclick = () => saveBlob('fragnets.json', new Blob([JSON.stringify({ kind: 'planner-fragnets', version: 1, fragnets: fragList() })], { type: 'application/json' }));
     q('#frIn').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); const inc = (d.fragnets || []).filter(x => x && x.name && Array.isArray(x.acts)); if (!inc.length) throw 0; const names = new Set(inc.map(x => x.name)); fragSave(fragList().filter(x => !names.has(x.name)).concat(inc)); toast(`${inc.length} fragnet${inc.length === 1 ? '' : 's'} loaded`); redraw(); } catch { toast('That file holds no fragnets'); } };
   }; wire();
+}
+
+// ---------- Lookahead: what the site team is doing in the next 1, 2, 4 or 6 weeks, one lane per trade or location ----------
+const LOOK = (() => { try { return Object.assign({ weeks: 2, from: null, group: 'auto', only: '' }, JSON.parse(localStorage.getItem('lookOpts') || '{}'), { from: null }); } catch { return { weeks: 2, from: null, group: 'auto', only: '' }; } })();
+const lookSave = () => { try { localStorage.setItem('lookOpts', JSON.stringify({ weeks: LOOK.weeks, group: LOOK.group })); } catch { } };
+function lookWindow(p) {
+  const base = new Date((LOOK.from || p.data_date || p.start).slice(0, 10) + 'T00:00:00'); const start = new Date(base); start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const end = new Date(start); end.setDate(end.getDate() + LOOK.weeks * 7); return { start, end, weeks: LOOK.weeks };
+}
+function lookGroups(p) {
+  const types = Object.keys(p.code_types || {}); const out = types.map(t => ['code:' + t, t]); out.push(['wbs', 'Section of the job'], ['res', 'Resource']);
+  const pref = ['code:Trade', 'code:Stage', 'code:Location'].find(k => out.some(o => o[0] === k)) || (types.length ? 'code:' + types[0] : 'wbs');
+  const cur = LOOK.group !== 'auto' && out.some(o => o[0] === LOOK.group) ? LOOK.group : pref; return { options: out, cur };
+}
+function lookKey(p, a, g) {
+  if (g.startsWith('code:')) return (a.codes || {})[g.slice(5)] || 'Not coded';
+  if (g === 'res') { const x = p.assignments.find(x => x.activity_id === a.id); return x ? (p.resources.find(r => r.id === x.resource_id) || { name: x.resource_id }).name : 'No resource'; }
+  let w = a.wbs_id && wbsById(a.wbs_id); while (w && w.parent_id && wbsById(w.parent_id)) w = wbsById(w.parent_id); return w ? w.name : 'Programme';
+}
+function lookActs(p, w) {
+  return p.activities.filter(a => { if (a.type === 'level_of_effort') return false; const st = a.actual_start || a.early_start, fi = a.actual_finish || a.early_finish; if (!st || !fi) return false; if (new Date(st) >= w.end || new Date(fi) < w.start) return false; return !(a.status === 'complete' && new Date(a.actual_finish || fi) < w.start); });
+}
+function lookColour(p, a) { for (const t of ['Stage', 'Trade']) { const v = (a.codes || {})[t]; if (v && (p.code_types[t] || {})[v]) return p.code_types[t][v]; } return a.critical ? 'var(--crit)' : 'var(--bar)'; }
+const lookLabel = (a, g) => { const loc = (a.codes || {}).Location; return loc && g !== 'code:Location' ? `${loc} · ${a.name}` : a.name; };
+const checklistOf = a => Array.isArray(a.checklist) ? a.checklist : [];
+const openPre = a => checklistOf(a).filter(c => c.kind === 'pre' && !c.done).length;
+function renderLookahead() {
+  const el = $('#scrLook'), p = S.project; if (!p) return; const scroll = el.scrollTop, mode = S.mode || 'build', ro = readOnly();
+  const w = lookWindow(p), G = lookGroups(p), g = G.cur, dd = new Date((p.data_date || p.start).slice(0, 10) + 'T00:00:00');
+  let acts = lookActs(p, w); const keys = [...new Set(acts.map(a => lookKey(p, a, g)))].sort((a, b) => a.localeCompare(b)); if (LOOK.only && !keys.includes(LOOK.only)) LOOK.only = '';
+  if (LOOK.only) acts = acts.filter(a => lookKey(p, a, g) === LOOK.only);
+  const days = LOOK.weeks * 7, LW = 168, avail = Math.max(320, (el.clientWidth || innerWidth) - 64 - LW), DW = Math.max(LOOK.weeks <= 2 ? 44 : 24, Math.floor(avail / days)), W = days * DW, BH = 30, GAP = 4;
+  const X = d => Math.max(0, Math.min(W, (new Date(d) - w.start) / DAY * DW)); const cal = p.calendars[p.default_calendar_id] || { working_days: [0, 1, 2, 3, 4], exceptions: {} };
+  // lanes: bars packed into sub-rows so nothing overlaps
+  const lanes = (LOOK.only ? [LOOK.only] : keys).map(k => { const list = acts.filter(a => lookKey(p, a, g) === k).sort((a, b) => (a.actual_start || a.early_start).localeCompare(b.actual_start || b.early_start)); const ends = []; const bars = list.map(a => { const st = a.actual_start || a.early_start, fi = a.actual_finish || a.early_finish; const x0 = X(st), x1 = Math.max(x0 + (a.type === 'task' ? 14 : 0), X(fi)); let r = ends.findIndex(e => e <= x0 + 0.5); if (r < 0) { r = ends.length; ends.push(0); } ends[r] = x1 + 3; return { a, x0, x1, r, cutL: new Date(st) < w.start, cutR: new Date(fi) > w.end }; }); return { k, bars, rows: Math.max(1, ends.length), colour: g.startsWith('code:') ? (p.code_types[g.slice(5)] || {})[k] : null }; });
+  let head = '', bg = '';
+  for (let i = 0; i < days; i++) { const d = new Date(w.start); d.setDate(d.getDate() + i); const off = !isWorking(cal, d); if (off) bg += `<div class="lk-off" style="left:${i * DW}px;width:${DW}px"></div>`; if (i % 7 === 0) head += `<div class="lk-wk" style="left:${i * DW}px;width:${7 * DW}px">w/c ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</div>`; head += `<div class="lk-day ${off ? 'off' : ''} ${+d === +dd ? 'today' : ''}" style="left:${i * DW}px;width:${DW}px">${DW >= 40 ? d.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' + d.getDate() : DW >= 28 ? 'MTWTFSS'[i % 7] + '<br>' + d.getDate() : (i % 7 === 0 || DW >= 22 ? d.getDate() : '')}</div>`; }
+  const ddx = dd >= w.start && dd < w.end ? X(dd) : null;
+  const bar = b => { const a = b.a, done = a.status === 'complete', prog = a.status === 'in_progress', late = a.status === 'not_started' && new Date(a.early_start) < dd, pre = openPre(a), wpx = b.x1 - b.x0; const col = lookColour(p, a);
+    if (a.type !== 'task') return `<button type="button" class="lk-ms ${done ? 'done' : ''}" data-look="${esc(a.id)}" style="left:${b.x0 - 9}px;top:${b.r * (BH + GAP) + 4}px" title="${esc(a.name)} · ${esc(fmtD(a.actual_finish || a.early_finish))}"><i></i><span>${esc(lookLabel(a, g))}</span></button>`;
+    return `<button type="button" class="lk-bar ${done ? 'done' : ''} ${prog ? 'prog' : ''} ${late ? 'late' : ''} ${b.cutL ? 'cutl' : ''} ${b.cutR ? 'cutr' : ''}" data-look="${esc(a.id)}" style="left:${b.x0}px;width:${wpx}px;top:${b.r * (BH + GAP)}px;--c:${col}" title="${esc(a.name)} · ${esc(fmtD(a.actual_start || a.early_start))} to ${esc(fmtD(a.actual_finish || a.early_finish))}">${prog ? `<b style="width:${Math.round(a.percent_complete || 0)}%"></b>` : ''}<span>${a.hold_point ? '◆ ' : ''}${pre ? `<em title="${pre} prerequisite${pre === 1 ? '' : 's'} open">${pre}</em>` : ''}${esc(lookLabel(a, g))}</span></button>`; };
+  const board = lanes.length ? lanes.map(l => `<div class="lk-lane"><div class="lk-name" style="width:${LW}px">${l.colour ? `<span class="swatch" style="background:${l.colour}"></span>` : ''}<span>${esc(l.k)}</span><small>${l.bars.length}</small></div><div class="lk-track" style="width:${W}px;height:${l.rows * (BH + GAP) + 6}px">${l.bars.map(bar).join('')}</div></div>`).join('') : `<div class="empty" style="margin:24px"><b>Nothing in this window</b>No work is planned between ${fmtD(w.start)} and ${fmtD(new Date(+w.end - DAY))}.</div>`;
+  const starting = acts.filter(a => a.status === 'not_started' && new Date(a.early_start) >= w.start).sort((a, b) => a.early_start.localeCompare(b.early_start));
+  const finishing = acts.filter(a => a.status !== 'complete' && new Date(a.early_finish) < w.end && a.type === 'task').sort((a, b) => a.early_finish.localeCompare(b.early_finish));
+  const attention = acts.filter(a => a.status !== 'complete' && ((a.status === 'not_started' && new Date(a.early_start) < dd) || a.hold_point || openPre(a)));
+  const li = (a, sub) => `<div class="li click" data-look="${esc(a.id)}" role="button" tabindex="0"><div style="min-width:0"><div class="t"><span class="swatch" style="background:${lookColour(p, a)}"></span>${esc(lookLabel(a, ''))}</div><div class="s">${sub}</div></div>${a.critical ? '<span class="chip bad">Critical</span>' : ''}</div>`;
+  const list = (title, id, arr, sub, empty) => `<section class="panel" aria-labelledby="${id}"><div class="panel-head"><h2 id="${id}">${title}</h2><span class="hint">${arr.length}</span></div>${arr.length ? `<div class="list">${arr.slice(0, 40).map(a => li(a, sub(a))).join('')}</div>${arr.length > 40 ? `<p class="hint">and ${arr.length - 40} more</p>` : ''}` : `<p class="hint">${empty}</p>`}</section>`;
+  el.innerHTML = `<div class="page lk">
+    <div class="page-head"><div style="min-width:0"><h1 class="display">Lookahead</h1><p class="lede">${fmtD(w.start)} to ${fmtD(new Date(+w.end - DAY))} · ${acts.length} activit${acts.length === 1 ? 'y' : 'ies'} · data date ${fmtD(p.data_date || p.start)}</p></div>
+      <div class="head-actions"><button type="button" class="btn" id="lkPdf">Print</button><button type="button" class="btn" id="lkPic">Picture</button><button type="button" class="btn" id="lkCsv">Sheet for site</button>${ro ? '' : '<button type="button" class="primary" id="lkSite">Site update</button>'}</div></div>
+    <div class="lk-bar-top"><div class="miniseg" role="group" aria-label="Weeks shown">${[1, 2, 4, 6].map(n => `<button type="button" data-wk="${n}" class="${LOOK.weeks === n ? 'on' : ''}" aria-pressed="${LOOK.weeks === n}">${n} week${n > 1 ? 's' : ''}</button>`).join('')}</div>
+      <div class="lk-nav"><button type="button" class="icon" id="lkPrev" aria-label="Earlier"><svg viewBox="0 0 20 20" class="ic"><path d="M12 5l-5 5 5 5"/></svg></button><button type="button" class="btn" id="lkNow">From the data date</button><button type="button" class="icon" id="lkNext" aria-label="Later"><svg viewBox="0 0 20 20" class="ic"><path d="M8 5l5 5-5 5"/></svg></button></div>
+      <label class="fld"><span>Lanes</span><select id="lkGroup">${G.options.map(([v, l]) => `<option value="${esc(v)}" ${v === g ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <label class="fld"><span>Show</span><select id="lkOnly"><option value="">Everyone</option>${keys.map(k => `<option ${k === LOOK.only ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label></div>
+    <section class="panel lk-board" aria-label="Lookahead board"><div class="lk-scroll"><div class="lk-inner" style="width:${LW + W}px">
+      <div class="lk-head" style="margin-left:${LW}px;width:${W}px">${head}</div>
+      <div class="lk-body">${bg ? `<div class="lk-bg" style="left:${LW}px;width:${W}px">${bg}${ddx != null ? `<div class="lk-dd" style="left:${ddx}px"></div>` : ''}</div>` : ''}${board}</div></div></div>
+      <div class="lk-key"><span><i class="k prog"></i>Started</span><span><i class="k"></i>Not started</span><span><i class="k late"></i>Should have started</span><span><i class="k done"></i>Finished</span><span>◆ Hold point</span><span><em>2</em> Prerequisites open</span></div></section>
+    <div class="lk-lists">${list('Needs attention', 'hLkA', attention, a => `${a.status === 'not_started' && new Date(a.early_start) < dd ? 'Should have started ' + fmtD(a.early_start) : a.hold_point ? 'Hold point ' + fmtD(a.early_start) : 'Starts ' + fmtD(a.early_start)}${openPre(a) ? ` · ${openPre(a)} prerequisite${openPre(a) === 1 ? '' : 's'} open` : ''}`, 'Nothing late, no open prerequisites.')}${list('Starting', 'hLkS', starting, a => `${fmtD(a.early_start)} · ${fmt1(daysOf(a, a.duration_hours))} days`, 'Nothing starts in this window.')}${list('Finishing', 'hLkF', finishing, a => `${fmtD(a.early_finish)}${a.status === 'in_progress' ? ' · ' + Math.round(a.percent_complete || 0) + '% done' : ''}`, 'Nothing finishes in this window.')}</div></div>`;
+  el.scrollTop = scroll;
+  const on = (sel, fn) => { const n = el.querySelector(sel); if (n) n.onclick = fn; };
+  el.querySelectorAll('[data-wk]').forEach(b => b.onclick = () => { LOOK.weeks = +b.dataset.wk; lookSave(); renderLookahead(); });
+  const shift = n => { const d = new Date(w.start); d.setDate(d.getDate() + n * (LOOK.weeks > 2 ? 14 : 7)); LOOK.from = iso(d); renderLookahead(); };
+  on('#lkPrev', () => shift(-1)); on('#lkNext', () => shift(1)); on('#lkNow', () => { LOOK.from = null; renderLookahead(); });
+  el.querySelector('#lkGroup').onchange = e => { LOOK.group = e.target.value; LOOK.only = ''; lookSave(); renderLookahead(); }; el.querySelector('#lkOnly').onchange = e => { LOOK.only = e.target.value; renderLookahead(); };
+  el.querySelectorAll('[data-look]').forEach(n => { const f = () => lookQuick(n.dataset.look); n.onclick = f; n.onkeydown = e => { if (e.key === 'Enter') f(); }; });
+  on('#lkSite', () => siteUpdateSheet()); on('#lkCsv', exportLookaheadCsv); on('#lkPdf', lookPdf);
+  on('#lkPic', () => { const inner = el.querySelector('.lk-inner'); if (inner) lookPicture(inner, LW + W); });
+}
+// One activity, from the site: what happened, what is ticked off. Same path as the Site update sheet.
+function lookQuick(id) {
+  const a = byId(id), p = S.project; if (!a) return; const ro = readOnly(), dd = (p.data_date || p.start).slice(0, 10), ms_ = a.type !== 'task';
+  const cur = a.status === 'complete' ? 'c' : a.status === 'in_progress' ? 'p' : 'n'; const u = { st: cur, pct: Math.round(a.percent_complete || 0) };
+  const kinds = [['pre', 'Before it starts'], ['task', 'The work'], ['post', 'Before it is signed off']]; const cl = checklistOf(a);
+  const chips = Object.entries(a.codes || {}).map(([t, v]) => `<span class="chip plain">${esc(v)}</span>`).join('');
+  const { m } = modal(a.name, `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:-6px 0 10px">${chips}${a.critical ? '<span class="chip bad">Critical</span>' : ''}${a.hold_point ? '<span class="chip warn">Hold point</span>' : ''}</div>
+    <p class="lede" style="margin:0 0 10px"><b>${fmtLong(a.actual_start || a.early_start)}</b> to <b>${fmtLong(a.actual_finish || a.early_finish)}</b> · ${ms_ ? 'milestone' : fmt1(daysOf(a, a.duration_hours)) + ' days'}</p>
+    ${ro ? '' : `<div class="miniseg su-st" id="lqSt" role="group" aria-label="Status">${(ms_ ? [['n', 'Not yet'], ['c', 'Achieved']] : [['n', 'Not started'], ['p', 'Started'], ['c', 'Finished']]).map(([k, l]) => `<button type="button" data-st="${k}" class="${cur === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div id="lqPct" class="su-row" ${cur === 'p' ? '' : 'hidden'} style="margin-top:8px"><span class="su-l">Done</span><div class="miniseg su-pct">${[10, 25, 50, 75, 90].map(v => `<button type="button" data-pct="${v}" class="${u.pct === v ? 'on' : ''}">${v}%</button>`).join('')}</div></div>
+    <label style="margin-top:8px">On<input type="date" id="lqOn" value="${dd}"></label>`}
+    ${kinds.map(([k, l]) => { const items = cl.map((c, i) => [c, i]).filter(([c]) => (c.kind || 'task') === k); return items.length ? `<div class="insp-sec">${l}</div><div class="cl">${items.map(([c, i]) => `<label class="cl-item"><input type="checkbox" data-cl="${i}" ${c.done ? 'checked' : ''} ${ro ? 'disabled' : ''}><span>${esc(c.text)}</span></label>`).join('')}</div>` : ''; }).join('')}
+    ${ro ? '' : `<label style="margin-top:10px">Note for the planner<textarea id="lqNote" rows="2" placeholder="e.g. Waiting on the scaffold handover"></textarea></label>`}
+    <div class="bar-row" style="margin-top:8px"><button type="button" class="btn" id="lqPlan">Show on the plan</button></div>`,
+    ro ? null : async mm => {
+      const on = mm.querySelector('#lqOn').value || dd, note = mm.querySelector('#lqNote').value.trim(); const ticks = [...mm.querySelectorAll('[data-cl]')].map(c => [+c.dataset.cl, c.checked]);
+      const changedSt = u.st !== cur || (u.st === 'p' && u.pct !== Math.round(a.percent_complete || 0)), changedCl = ticks.some(([i, v]) => !!cl[i].done !== v);
+      if (!changedSt && !changedCl && !note) return;
+      mutate(pr => {
+        if (changedSt) { const dur = daysOf(a, a.duration_hours); applySiteUpdate(a, { st: u.st, pct: u.pct, left: +fmt1(dur * (1 - u.pct / 100)), mode: 'pct', sdate: u.st === 'p' && !a.actual_start ? on : (a.actual_start || '').slice(0, 10), fdate: u.st === 'c' ? on : '' }, on); if (on > dd) pr.data_date = on + 'T08:00:00'; }
+        if (changedCl) a.checklist = cl.map((c, i) => { const t = ticks.find(x => x[0] === i); return t ? Object.assign({}, c, { done: t[1] }) : c; });
+        if (note) a.notes = (a.notes ? a.notes + '\n' : '') + fmtD(on) + ' site: ' + note;
+      }, `${a.id} ${changedSt ? (u.st === 'c' ? 'finished' : u.st === 'p' ? `started, ${u.pct}%` : 'not started') : changedCl ? 'checklist updated' : 'note added'}`);
+    }, ro ? '' : 'Save');
+  m.querySelector('#lqPlan').onclick = () => { modalClose(); goToActivity(a.id); };
+  if (!ro) { m.querySelectorAll('#lqSt [data-st]').forEach(b => b.onclick = () => { u.st = b.dataset.st; if (u.st === 'p' && !u.pct) u.pct = 10; m.querySelectorAll('#lqSt [data-st]').forEach(x => x.classList.toggle('on', x === b)); m.querySelector('#lqPct').hidden = u.st !== 'p'; m.querySelectorAll('#lqPct [data-pct]').forEach(x => x.classList.toggle('on', +x.dataset.pct === u.pct)); });
+    m.querySelectorAll('#lqPct [data-pct]').forEach(b => b.onclick = () => { u.pct = +b.dataset.pct; m.querySelectorAll('#lqPct [data-pct]').forEach(x => x.classList.toggle('on', x === b)); }); }
+}
+async function lookPdf() {
+  const P = window.PlannerPDF, p = S.project; if (!P) return toast('PDF output is not available on this page'); if (!S.rowsCache.length) { const sc = S.screen; S.screen = 'plan'; render(); S.screen = sc; }
+  const w = lookWindow(p); let saved = {}; try { saved = JSON.parse(localStorage.getItem('pdfOpts') || '{}'); } catch { }
+  let bytes; try { bytes = P.render(pdfDoc({ size: 'A3', orientation: 'landscape', wide: 1, cover: false, pack: ['lookahead'], reportsOnly: true, look: w, title: `${LOOK.weeks}-week lookahead`, client: saved.client, prepared_by: saved.prepared_by, logo: saved.logo, layout: 'compact' })); } catch (e) { return toast('PDF failed: ' + (e.message || e)); }
+  if (await saveBlob(`${p.id}-lookahead-${LOOK.weeks}wk-${iso(w.start).slice(0, 10)}.pdf`, new Blob([bytes], { type: 'application/pdf' }))) toast(`${LOOK.weeks}-week lookahead saved as a PDF`);
+}
+// The board as a picture: the DOM board redrawn as SVG (lanes, bars, day headers) so it pastes into a WhatsApp group or an email.
+function lookPicture(inner, W) {
+  const r0 = inner.getBoundingClientRect(), H = Math.ceil(r0.height); const cs = n => getComputedStyle(n); let s = '';
+  const box = n => { const r = n.getBoundingClientRect(); return { x: r.left - r0.left, y: r.top - r0.top, w: r.width, h: r.height }; };
+  inner.querySelectorAll('.lk-off').forEach(n => { const b = box(n); s += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="var(--weekend)"/>`; });
+  inner.querySelectorAll('.lk-wk, .lk-day').forEach(n => { const b = box(n); s += `<text x="${b.x + (n.classList.contains('lk-wk') ? 4 : b.w / 2)}" y="${b.y + 13}" font-size="${n.classList.contains('lk-wk') ? 11.5 : 10.5}" font-weight="${n.classList.contains('lk-wk') ? 650 : 400}" text-anchor="${n.classList.contains('lk-wk') ? 'start' : 'middle'}" fill="var(--ink-2)">${esc(n.textContent.replace(/\s+/g, ' '))}</text>`; });
+  inner.querySelectorAll('.lk-lane').forEach(n => { const b = box(n); s += `<line x1="0" x2="${W}" y1="${b.y}" y2="${b.y}" stroke="var(--line-2)"/>`; const nm = n.querySelector('.lk-name span:not(.swatch)'); s += `<text x="8" y="${b.y + 20}" font-size="12.5" font-weight="650" fill="var(--ink)">${esc(nm ? nm.textContent : '')}</text>`; });
+  inner.querySelectorAll('.lk-bar').forEach(n => { const b = box(n), done = n.classList.contains('done'); s += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="6" fill="${done ? '#9aa3ad' : cs(n).getPropertyValue('--c').trim() || '#4a74c9'}" opacity="${done ? .5 : n.classList.contains('prog') ? 1 : .82}"/><text x="${b.x + 6}" y="${b.y + b.h / 2 + 4}" font-size="11.5" font-weight="600" fill="#fff">${esc((n.textContent || '').slice(0, Math.max(0, Math.floor(b.w / 6.6))))}</text>`; });
+  inner.querySelectorAll('.lk-ms').forEach(n => { const b = box(n); s += `<path d="M${b.x + 9} ${b.y + 2}l8 9-8 9-8-9z" fill="var(--ink)"/><text x="${b.x + 22}" y="${b.y + 15}" font-size="11.5" font-weight="600" fill="var(--ink)">${esc(n.textContent)}</text>`; });
+  const dd = inner.querySelector('.lk-dd'); if (dd) { const b = box(dd); s += `<line x1="${b.x}" x2="${b.x}" y1="${b.y}" y2="${b.y + b.h}" stroke="var(--dd)" stroke-width="2" stroke-dasharray="5 4"/>`; }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H + 30}" viewBox="0 -30 ${W} ${H + 30}" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"><rect x="0" y="-30" width="${W}" height="${H + 30}" fill="var(--surface)"/><text x="8" y="-10" font-size="14" font-weight="700" fill="var(--ink)">${esc(S.project.name)} · ${LOOK.weeks}-week lookahead from ${esc(fmtD(lookWindow(S.project).start))}</text>${s}</svg>`;
+  pictureOut({ text: cssVarsResolved(svg), w: W, h: H + 30 }, `${S.project.id}-lookahead.png`, 'copy');
 }
 
 // ---------- structural edits ----------
@@ -3220,6 +3344,7 @@ function palActions() {
     ['View as Site (progress first)', 'View', () => setMode('site')],
     ['View as Client (read-only)', 'View', () => setMode('client')],
     S.project && ['Progress (health, charts, periods)', 'Go to', () => go('monitor')],
+    S.project && ['Lookahead: the next 1, 2, 4 or 6 weeks for the site team', 'Go to', () => go('look')],
     ['Ask the AI assistant', 'Assist', () => openAssistant()],
     S.project && ['Critical path drag: what to accelerate', 'Analyse', () => computeDrag()],
     S.project && ['Out-of-sequence progress', 'Check', oosDialog],
@@ -3559,7 +3684,7 @@ function setMode(m, quiet) {
   const was = S.mode; S.mode = m; document.body.dataset.mode = m; try { localStorage.setItem('mode', m); } catch { }
   if (m === 'client') { if (S.editing) cancelEdit(); if (S.inspector) toggleInspector(false); }
   paintChrome();
-  if (S.project) { if (S.screen === 'overview') renderOverview(); else if (S.screen === 'plan') render(); else if (S.screen === 'monitor') renderMonitor(); }
+  if (S.project) { if (S.screen === 'overview') renderOverview(); else if (S.screen === 'plan') render(); else if (S.screen === 'look') renderLookahead(); else if (S.screen === 'monitor') renderMonitor(); }
   if (!quiet && was !== m) toast(m === 'client' ? 'Client view: read-only. Switch back to Build to change anything.' : m === 'site' ? 'Site view: progress first, sized for a phone.' : 'Build view: every tool.', { ms: 3200 });
 }
 const readOnly = () => S.mode === 'client';
@@ -3802,7 +3927,7 @@ function wireToolbar() {
   $('#vBarText').onchange = e => { S.view.barText = e.target.value; render(); };
   $('#vBarPos').onchange = e => { S.view.barTextPos = e.target.value; render(); };
   $('#vLinkMode').onchange = e => { S.view.linkMode = e.target.value; S.view.links = e.target.value !== 'none'; render(); };
-  ['flags', 'notes', 'grid'].forEach(k => { const el = $('#v' + k[0].toUpperCase() + k.slice(1)); el.onchange = () => { S.view[k] = el.checked; render(); }; });
+  ['flags', 'notes', 'grid', 'rollup'].forEach(k => { const el = $('#v' + k[0].toUpperCase() + k.slice(1)); el.onchange = () => { S.view[k] = el.checked; render(); }; });
   $('#vSnap').onchange = e => { S.view.snap = e.target.value; toast(e.target.value === 'week' ? 'Drags snap to whole weeks, starts on Mondays' : 'Drags snap to days'); };
   $('#vCollapseAll').onclick = () => collapseAll(true); $('#vExpandAll').onclick = () => collapseAll(false); $('#vCollapseDone').onclick = collapseComplete;
   $('#btnLinkTasks').onclick = () => toggleLinkTasks();

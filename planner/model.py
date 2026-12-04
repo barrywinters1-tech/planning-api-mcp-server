@@ -215,6 +215,8 @@ class Activity(BaseModel):
     constraint_date: Optional[datetime] = None
     deadline: Optional[datetime] = None                   # target finish (MS Project deadline): shown, filtered, never drives dates
     elapsed: Optional[bool] = None                        # elapsed duration: runs on calendar time (24h, 7 days) whatever its calendar (curing, drying, lead times); see cpm.ELAPSED_CALENDAR
+    checklist: Optional[list[dict]] = None                # site checklist: [{text, kind: 'task'|'pre'|'post', done}] (pre = prerequisite before it starts, post = sign-off at the end)
+    hold_point: Optional[bool] = None                     # a hold point: inspection or sign-off that must be closed before the next stage
     # progress
     status: Status = Status.NOT_STARTED
     actual_start: Optional[datetime] = None
@@ -277,6 +279,7 @@ class Project(BaseModel):
     levelling_report: Optional[list] = None    # set by level(): [{id, delay_hours, resource_id, waited_for, reason}] by id; None until levelled
     check_thresholds: Optional[dict] = None    # a planner's edits to the health-check thresholds (dcma.health_check), by threshold key
     check_set: Optional[str] = None            # which check set the programme is scored against in the app: 'dcma' (when None) or 'pp21'
+    sequences: Optional[list[dict]] = None     # sequences of works: [{id, name, stages: [{id, name, phase, days, colour, trade, with_previous, gap, hold, tasks, pre, post}]}], applied to locations by the app
     calendars: dict[str, Calendar] = Field(default_factory=dict)
     wbs: list[WBSNode] = Field(default_factory=list)
     activities: list[Activity] = Field(default_factory=list)
