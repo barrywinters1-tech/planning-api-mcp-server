@@ -1,0 +1,53 @@
+# Builds the Planner desktop installers on real Windows, macOS and Linux machines.
+# Runs only when started by hand (Actions > Desktop app > Run workflow) or when a tag like desktop-v0.1.0 is pushed.
+# Installers are unsigned for now: Windows shows a SmartScreen warning and macOS asks to confirm on first open.
+name: Desktop app
+on:
+  workflow_dispatch:
+  push:
+    tags: ['desktop-v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, target: --win }
+          - { name: macOS, os: macos-latest, target: --mac }
+          - { name: Linux, os: ubuntu-latest, target: --linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install
+        working-directory: desktop
+        run: npm ci
+      - name: Build the app page
+        working-directory: desktop
+        env:
+          PYTHON: python
+        run: node build-web.js
+      - name: Build the installer
+        working-directory: desktop
+        run: npx electron-builder ${{ matrix.target }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Planner-${{ matrix.name }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 14

@@ -6,14 +6,33 @@ const LSK = 'planner:projects';
 const undoStacks = {}, redoStacks = {}, LIMIT = 60;
 // localStorage can be blocked (private windows, previews): keep an in-memory copy so the session still works
 let MEM = null;
-function loadAll() { try { const s = localStorage.getItem(LSK); if (s != null) return JSON.parse(s); } catch { } return MEM ? JSON.parse(JSON.stringify(MEM)) : {}; }
-function saveAll(o) { MEM = JSON.parse(JSON.stringify(o)); try { localStorage.setItem(LSK, JSON.stringify(o)); } catch (e) { } }
-function load(pid) { const a = loadAll(); if (!(pid in a)) throw { status: 404, detail: 'no such project' }; return a[pid]; }
-function store(p) { const a = loadAll(); a[p.id] = p; saveAll(a); }
-function del(pid) { const a = loadAll(); const had = pid in a; delete a[pid]; saveAll(a); delete undoStacks[pid]; delete redoStacks[pid]; return had; }
+// Desktop app: programmes live as files on disk (one JSON file each), read once at start and written as they change.
+const DESK = window.desktop && window.desktop.store ? window.desktop.store : null;
+let DCACHE = null;   // id -> JSON text as last written to disk
+if (DESK) { try { DCACHE = DESK.readAll() || {}; } catch (e) { DCACHE = {}; } }
+function loadAll() {
+  if (DESK) { const o = {}; for (const k in DCACHE) { try { o[k] = JSON.parse(DCACHE[k]); } catch (e) { } } return o; }
+  try { const s = localStorage.getItem(LSK); if (s != null) return JSON.parse(s); } catch { } return MEM ? JSON.parse(JSON.stringify(MEM)) : {};
+}
+function saveAll(o) {
+  if (DESK) { for (const k in o) deskWrite(o[k]); for (const k of Object.keys(DCACHE)) if (!(k in o)) { delete DCACHE[k]; DESK.remove(k); } return; }
+  MEM = JSON.parse(JSON.stringify(o)); try { localStorage.setItem(LSK, JSON.stringify(o)); } catch (e) { }
+}
+function deskWrite(p) { const t = JSON.stringify(p); if (DCACHE[p.id] !== t) { DCACHE[p.id] = t; DESK.write(p.id, t); } }
+function load(pid) {
+  if (DESK) { if (!(pid in DCACHE)) throw { status: 404, detail: 'no such project' }; return JSON.parse(DCACHE[pid]); }
+  const a = loadAll(); if (!(pid in a)) throw { status: 404, detail: 'no such project' }; return a[pid];
+}
+function store(p) { if (DESK) { deskWrite(p); return; } const a = loadAll(); a[p.id] = p; saveAll(a); }
+function del(pid) {
+  let had;
+  if (DESK) { had = pid in DCACHE; if (had) { delete DCACHE[pid]; DESK.remove(pid); } }
+  else { const a = loadAll(); had = pid in a; delete a[pid]; saveAll(a); }
+  delete undoStacks[pid]; delete redoStacks[pid]; return had;
+}
 function snapshot(pid) { const a = loadAll(); if (!(pid in a)) return; (undoStacks[pid] = undoStacks[pid] || []).push(JSON.stringify(a[pid])); if (undoStacks[pid].length > LIMIT) undoStacks[pid].shift(); redoStacks[pid] = []; }
 function depth(pid) { return { undo: (undoStacks[pid] || []).length, redo: (redoStacks[pid] || []).length }; }
-function unique(pid) { const a = loadAll(); if (!(pid in a)) return pid; return pid + '-' + Math.random().toString(36).slice(2, 6); }
+function unique(pid) { const has = DESK ? (pid in DCACHE) : (pid in loadAll()); if (!has) return pid; return pid + '-' + Math.random().toString(36).slice(2, 6); }
 
 function view(p, report, extra) {
   if (!report) { try { p.levelled ? E.level(p) : E.schedule(p); report = E.healthCheck(p, { checkSet: p.check_set || 'dcma' }); } catch (e) { report = null; extra = Object.assign({}, extra, { schedule_error: e.message }); } }

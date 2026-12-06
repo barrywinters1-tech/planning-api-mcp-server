@@ -23,6 +23,7 @@ def main():
     readers = "\n".join(read(f) for f in ("import_xer.js", "import_xml.js", "import_any.js", "compare.js", "briefing.js", "ask.js", "pdf_export.js") if (HERE / f).exists())
     backend = read("local_backend.js")
     app = read("app.js")
+    bridge = read("desktop_bridge.js") if (HERE / "desktop_bridge.js").exists() else ""   # inert outside the desktop app
 
     # app.js detects window.__local itself, so it is bundled unchanged
 
@@ -42,6 +43,7 @@ def main():
         + "<script>\n" + readers + "\n</script>\n"
         + "<script>\n" + backend + "\n</script>\n"
         + "<script>\n" + app + "\n</script>\n"
+        + ("<script>\n" + bridge + "\n</script>\n" if bridge else "")
     )
     out = HERE / "standalone.html"
     out.write_text(html, encoding="utf-8")

@@ -4,6 +4,10 @@ Describe a project. The generator drafts the programme from production rates and
 
 Pure code. No AI service, no API key, nothing leaves your machine.
 
+## Desktop app
+
+`desktop/` packages the app for Windows, macOS and Linux with programmes kept as files on disk, `.planner` files that save as you work, native menus and Open/Save dialogs. It needs no account or network. See [desktop/README.md](desktop/README.md) to run it and build the installers.
+
 ## How it feels to use
 
 The engine does the arithmetic; the shell is built around a planner's week.

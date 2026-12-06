@@ -8,3 +8,7 @@ examples/*.xml
 *.mpp
 
 .claude/worktrees/
+# desktop app build output
+desktop/node_modules/
+desktop/dist/
+desktop/app/

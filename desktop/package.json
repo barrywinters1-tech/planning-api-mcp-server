@@ -1,0 +1,99 @@
+{
+  "name": "planner-desktop",
+  "productName": "Planner",
+  "version": "0.1.0",
+  "description": "Construction programme planning on the desktop: P6, Asta and MS Project files, lookaheads, sequences and PDF for issue.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "web": "node build-web.js",
+    "start": "node build-web.js && electron .",
+    "dist": "node build-web.js && electron-builder --publish never",
+    "dist:linux": "node build-web.js && electron-builder --linux --publish never",
+    "dist:win": "node build-web.js && electron-builder --win --publish never",
+    "dist:mac": "node build-web.js && electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "local.planner.desktop",
+    "productName": "Planner",
+    "copyright": "Planner",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "app/**",
+      "build/icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "planner",
+        "name": "Planner programme",
+        "description": "Planner programme",
+        "role": "Editor",
+        "mimeType": "application/x-planner"
+      },
+      {
+        "ext": "xer",
+        "name": "Primavera P6 XER",
+        "description": "Primavera P6 XER",
+        "role": "Viewer"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office",
+      "icon": "build/icon.png",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Planner"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "identity": "-"
+    },
+    "publish": null,
+    "artifactName": "Planner-${version}-${os}-${arch}.${ext}"
+  },
+  "desktopName": "planner.desktop"
+}

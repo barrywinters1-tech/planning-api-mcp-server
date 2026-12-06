@@ -4157,4 +4157,5 @@ function zoom(f) { S.view.pxDay = Math.max(1, Math.min(40, S.view.pxDay * f)); r
   try { setMode(localStorage.getItem('mode') || 'build', true); } catch { setMode('build', true); }
   await loadList();
   go('projects');
+  window.__appReady = true; document.dispatchEvent(new Event('planner:ready'));   // the desktop app waits for this before opening a file it was started with
 })();
